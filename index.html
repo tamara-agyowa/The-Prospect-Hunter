@@ -83,10 +83,50 @@ function distanceKm(lat1,lon1,lat2,lon2){const p=Math.PI/180,a=Math.sin((lat2-la
 function readiness(l){return Math.min(100,(l.website?45:12)+(l.phone?18:0)+(l.email?15:0)+(l.social?8:0)+(l.address?9:0)+5)}
 function parseLead(e){const t=e.tags||{},p=coords(e);if(!p)return null;const name=getTag(t,['name','name:en','brand']);if(!name)return null;const web=normalUrl(getTag(t,['website','contact:website','url','contact:url']));const address=[getTag(t,['addr:street']),getTag(t,['addr:housenumber'])].filter(Boolean).join(' ');const place=getTag(t,['addr:city']);const phone=getTag(t,['phone','contact:phone','mobile','contact:mobile']);const email=getTag(t,['email','contact:email']);const social=getTag(t,['contact:instagram','contact:facebook','contact:linkedin','instagram','facebook']);const kind=getTag(t,['shop','office','amenity','leisure','craft','tourism']).replaceAll('_',' ');const l={id:e.type+'/'+e.id,name,kind:kind?kind.replace(/\b\w/g,x=>x.toUpperCase()):'Local business',website:web,phone,email,social,address:[address,place].filter(Boolean).join(', '),lat:p[0],lon:p[1],distance:distanceKm(mapCenter[0],mapCenter[1],p[0],p[1]),city:lastCity,osm:'https://www.openstreetmap.org/'+e.type+'/'+e.id};l.readiness=readiness(l);return l}
 function query(category,lat,lon,radius){const types=category==='all'?Object.values(CATEGORY_TAGS):[CATEGORY_TAGS[category]];const around=`(around:${radius},${lat.toFixed(6)},${lon.toFixed(6)})`;return `[out:json][timeout:30];(${types.map(t=>t+around+';').join('')});out center 250;`}
-async function fetchJsonWithTimeout(url,opts={},ms=30000){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);try{const response=await fetch(url,{...opts,signal:c.signal});if(!response.ok)throw new Error('HTTP '+response.status);return await response.json()}finally{clearTimeout(t)}}
+// Handle error replies before decoding JSON. Overpass can return XML/HTML even with [out:json].
+async function fetchJsonWithTimeout(url,opts={},ms=30000){
+ const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),ms);
+ try{
+  const response=await fetch(url,{...opts,signal:controller.signal});
+  const raw=await response.text();
+  let data;
+  try {data=JSON.parse(raw)} catch(e){
+   const remark=raw.match(/<remark[^>]*>([\s\S]*?)<\/remark>/i)?.[1];
+   const htmlError=raw.match(/(?:Error|runtime error):[^<\n]*/i)?.[0];
+   const description=(remark||htmlError||'unexpected XML/HTML instead of JSON').replace(/<[^>]+>/g,'').replace(/&quot;/g,'"').replace(/&amp;/g,'&').trim().slice(0,180);
+   throw new Error('Server '+response.status+': '+description);
+  }
+  if(!response.ok)throw new Error('Server '+response.status+(data.message?': '+String(data.message).slice(0,160):''));
+  if(data.remark)throw new Error(String(data.remark).slice(0,180));
+  return data;
+ }finally{clearTimeout(timer)}
+}
 async function findLocation(city){const url='https://photon.komoot.io/api/?q='+encodeURIComponent(city)+'&limit=8&lang=en';const data=await fetchJsonWithTimeout(url,{},14000);if(!data.features?.length)throw new Error('No matching location found. Try a city and country (for example, Eindhoven, Netherlands).');const sorted=[...data.features].sort((a,b)=>{const pr={city:6,town:5,village:4,municipality:3,administrative:2,locality:1};const ta=a.properties?.type||'',tb=b.properties?.type||'';return(pr[tb]||0)-(pr[ta]||0)});const selected=sorted[0];return{center:[selected.geometry.coordinates[1],selected.geometry.coordinates[0]],label:[selected.properties?.name,selected.properties?.country].filter(Boolean).join(', ')||city}}
-async function fetchBusinesses(q){const endpoints=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];let err;for(const ep of endpoints){try{return await fetchJsonWithTimeout(ep,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:new URLSearchParams({data:q}).toString()},35000)}catch(e){err=e}}throw err||new Error('Overpass unavailable')}
-async function runSearch(){if(loading)return;const city=$('city').value.trim();if(!city){showAlert('Please enter a city and country.');return;}loading=true;hideAlert();$('searchBtn').disabled=true;$('searchBtnIcon').innerHTML='<span class="spinner"></span>';$('searchBtnLabel').textContent='Searching…';$('resultsSub').textContent='Finding businesses in public map data…';$('mapOverlay').innerHTML='<strong>Searching…</strong><br>Some cities take longer. Public community servers may be busy.';try{const loc=await findLocation(city);mapCenter=loc.center;lastCity=city;$('mapContext').textContent=loc.label+' · '+Number($('radius').value)/1000+' km';if(map)map.setView(mapCenter,12);const data=await fetchBusinesses(query($('category').value,mapCenter[0],mapCenter[1],Number($('radius').value)));const seen=new Set();leads=(data.elements||[]).map(parseLead).filter(l=>l&&!seen.has(l.id)&&seen.add(l.id));hasSearched=true;leads.sort((a,b)=>b.readiness-a.readiness);$('mapOverlay').innerHTML='<strong>'+leads.length+' map records</strong><br>Select a marker or inspect a business in the list. Website data may be incomplete.';$('resultsSub').textContent='Live OSM records · '+lastCity;$('mapMetric').textContent=leads.length+' found';renderResults();renderMap();}catch(e){console.error(e);$('resultsSub').textContent='Search could not be completed';$('mapOverlay').innerHTML='<strong>Search unavailable</strong><br>Try again later or reduce your radius.';showAlert('Could not complete the search: '+(e.name==='AbortError'?'public data server timed out':e.message||'network unavailable')+'. Public map services sometimes limit requests. Your saved leads are unaffected.')}finally{loading=false;$('searchBtn').disabled=false;$('searchBtnIcon').textContent='⌕';$('searchBtnLabel').textContent='Find leads'}}
+function regionalOverpass(lat,lon){
+ // This optional fallback uses smaller regional datasets; primary server is global.
+ let region='';
+ if(lat>=35&&lat<=72&&lon>=-25&&lon<=45)region='api'; // Europe
+ else if(lat>=15&&lat<=75&&lon>=-170&&lon<=-50)region='api-na';
+ else if(lat>=5&&lat<35&&lon>=-120&&lon<=-55)region='api-ca';
+ else if(lat>=-57&&lat<16&&lon>=-84&&lon<=-33)region='api-sa';
+ else if(lat>=-38&&lat<=38&&lon>=-20&&lon<=55)region='api-af';
+ else if(lat>=-11&&lat<=82&&lon>45&&lon<=180)region='api-as';
+ else if(lat>=-48&&lat<=0&&lon>=110&&lon<=180)region='api-oc';
+ return region?'https://ovp.dresel.systems/'+region+'/interpreter':null;
+}
+async function fetchBusinesses(q,lat,lon){
+ const endpoints=['https://overpass.private.coffee/api/interpreter',regionalOverpass(lat,lon)].filter(Boolean);
+ const errors=[];
+ for(const endpoint of endpoints){
+  try{
+   const data=await fetchJsonWithTimeout(endpoint,{method:'POST',body:new URLSearchParams({data:q})},32000);
+   if(!Array.isArray(data.elements))throw new Error('Business list is missing');
+   return data;
+  }catch(error){errors.push(new URL(endpoint).hostname+': '+(error.name==='AbortError'?'timed out':error.message));console.warn('Overpass source unavailable',endpoint,error)}
+ }
+ throw new Error('Map services could not answer this search. Try again or choose a smaller radius. ('+errors.map(x=>x.replace(/Server \d+: /,'')).join(' | ').slice(0,210)+')');
+}
+async function runSearch(){if(loading)return;const city=$('city').value.trim();if(!city){showAlert('Please enter a city and country.');return;}loading=true;hideAlert();$('searchBtn').disabled=true;$('searchBtnIcon').innerHTML='<span class="spinner"></span>';$('searchBtnLabel').textContent='Searching…';$('resultsSub').textContent='Finding businesses in public map data…';$('mapOverlay').innerHTML='<strong>Searching…</strong><br>Some cities take longer. Public community servers may be busy.';try{const loc=await findLocation(city);mapCenter=loc.center;lastCity=city;$('mapContext').textContent=loc.label+' · '+Number($('radius').value)/1000+' km';if(map)map.setView(mapCenter,12);const data=await fetchBusinesses(query($('category').value,mapCenter[0],mapCenter[1],Number($('radius').value)),mapCenter[0],mapCenter[1]);const seen=new Set();leads=(data.elements||[]).map(parseLead).filter(l=>l&&!seen.has(l.id)&&seen.add(l.id));hasSearched=true;leads.sort((a,b)=>b.readiness-a.readiness);$('mapOverlay').innerHTML='<strong>'+leads.length+' map records</strong><br>Select a marker or inspect a business in the list. Website data may be incomplete.';$('resultsSub').textContent='Live OSM records · '+lastCity;$('mapMetric').textContent=leads.length+' found';renderResults();renderMap();}catch(e){console.error(e);$('resultsSub').textContent='Search could not be completed';$('mapOverlay').innerHTML='<strong>Search unavailable</strong><br>Try again later or reduce your radius.';showAlert('Could not complete the search: '+(e.name==='AbortError'?'public data server timed out':e.message||'network unavailable')+'. Public map services sometimes limit requests. Your saved leads are unaffected.')}finally{loading=false;$('searchBtn').disabled=false;$('searchBtnIcon').textContent='⌕';$('searchBtnLabel').textContent='Find leads'}}
 $('searchForm').addEventListener('submit',e=>{e.preventDefault();runSearch()});document.querySelectorAll('[data-city]').forEach(b=>b.onclick=()=>{$('city').value=b.dataset.city;runSearch()});
 function renderMap(){if(!map||!markers)return;markers.clearLayers();const filtered=filterLeads();const bounds=[];filtered.forEach(l=>{const span=document.createElement('span');span.className='map-marker'+(saved[l.id]?' saved':!l.website?' no-site':'');const m=L.marker([l.lat,l.lon],{icon:L.divIcon({html:span.outerHTML,className:'',iconSize:[16,16]})});m.bindPopup('<div class="popup-title">'+esc(l.name)+'</div><div class="popup-sub">'+esc(l.kind)+' · '+(l.website?'Website listed':'Website not listed')+'</div><div class="popup-action">Find it in the results list below</div>');m.on('click',()=>{const card=document.querySelector('[data-lead-id="'+CSS.escape(l.id)+'"]');if(card){card.scrollIntoView({block:'nearest',behavior:'smooth'});card.style.borderColor='#c2abf7';setTimeout(()=>card.style.borderColor='',1100)}});m.addTo(markers);bounds.push([l.lat,l.lon])});if(bounds.length)map.fitBounds(bounds,{padding:[32,32],maxZoom:14});else map.setView(mapCenter,12)}
 function filterLeads(){const f=$('webFilter').value;return leads.filter(l=>(f==='all'||(f==='listed'?!!l.website:!l.website))&&(resultFilter==='all'||(resultFilter==='listed'?!!l.website:!l.website)))}
