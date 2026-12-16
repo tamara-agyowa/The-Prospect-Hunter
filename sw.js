@@ -1,5 +1,5 @@
-// v3: navigation is network-first, so GitHub changes are not stuck behind an old HTML cache.
-const CACHE = 'prospect-hunter-shell-v3';
+// v4: navigation is network-first, so GitHub changes are not stuck behind an old HTML cache.
+const CACHE = 'prospect-hunter-shell-v4';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => event.waitUntil(
  caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting())
