@@ -56,3 +56,14 @@ Leaflet: https://leafletjs.com/
 - New contact actions on a prospect card when recorded: direct phone, email, Instagram/Facebook/LinkedIn/TikTok/YouTube/X/Pinterest/Bluesky, WhatsApp, booking page, map directions, OpenStreetMap source, and website audit. Buttons only appear when an appropriate contact detail exists.
 - CSV now exports the additional contact fields; existing locally saved leads and workflow remain in place.
 - Broad searches return at most 450 OSM records, and public servers can still limit heavy searches; select a specific type or a smaller radius when results reach the cap. Presence of an OSM tag is not proof the business is active or contact info is current.
+
+## Version 5 — Website research and OpenStreetMap contributions
+
+Replace `index.html` and `sw.js` together, then wait for GitHub Pages to deploy. The footer shows V5.0. A new version notice can ask you to reload once a later service worker takes control. The cache uses fresh network navigation and retains an offline shell; local lead data is untouched.
+
+- On a prospect card, choose **Website found? Add to OSM** (or **Check / update OSM** if a website is listed).
+- Paste the business's official website, verify that it belongs to that specific business/location, and choose **Save found website**. This saves only in your browser, separately from the OSM data. Your existing saved pipeline is preserved; new searches retain manually found URLs on this device. The JSON backup includes these discoveries, and saved-lead CSV exports include `foundWebsite`.
+- Copy the URL and open the official OpenStreetMap editor through the exact node, way or relation ID. Sign in to OSM, check the object and current tags, and paste the URL into its Website field (or the `website` tag), then review and publish the edit yourself. Prefer your own verification using the business's own public website; do not import contact details from incompatible map directories. If editing on mobile is difficult, use desktop iD or another suitable OSM editor.
+- **Check published website** performs a read-only GET for the current exact OSM element; if the request succeeds, it updates the displayed OSM website field to the value actually returned. Overpass search may lag behind new edits. The local URL is never treated as an OSM update unless OSM itself lists it.
+- Filter by **No known website** to exclude records with a locally found URL as well as records that have a website in OSM; **Found manually** shows local discoveries. Neither label confirms the real-world absence of a website.
+- No OAuth credentials, write API access or automated publication. OSM account and manual confirmation are handled on openstreetmap.org. Each edit is reviewed individually. For a future direct writing integration, OAuth 2.0, explicit individual confirmation, current-element version conflict handling and OSM community editing requirements would be needed.
